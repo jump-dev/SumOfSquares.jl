@@ -52,7 +52,14 @@ function binary_exponent(exponents, ::Type{T}) where {T}
     return cur
 end
 bin_dot(x, y) = isodd(count_ones(x & y))
-function buckets_sign_symmetry(monos, r, ::Type{T}, ::Type{U}) where {T,U}
+# Monomials from different localizing bases may use different variables.
+function binary_exponent(mono::MP.AbstractMonomial, vars, ::Type{T}) where {T}
+    if MP.variables(mono) == vars
+        return binary_exponent(MP.exponents(mono), T)
+    end
+    return binary_exponent((MP.degree(mono, v) for v in vars), T)
+end
+function buckets_sign_symmetry(monos, vars, r, ::Type{T}, ::Type{U}) where {T,U}
     # We store vector of indices instead of vector of monos in the bucket
     # as `monos` is already sorted and the buckets content will be sorted
     # so it will remain sorted and `DynamicPolynomials` can keep the
@@ -61,7 +68,7 @@ function buckets_sign_symmetry(monos, r, ::Type{T}, ::Type{U}) where {T,U}
     # serve other MultivariatePolynomials implementations
     buckets = Dict{U,Vector{Int}}()
     for (idx, mono) in enumerate(monos)
-        exp = binary_exponent(MP.exponents(mono), T)
+        exp = binary_exponent(mono, vars, T)
         i = 1 + binary_exponent([bin_dot(ri, exp) for ri in r], U)
         if !haskey(buckets, i)
             buckets[i] = Int[]
@@ -70,26 +77,42 @@ function buckets_sign_symmetry(monos, r, ::Type{T}, ::Type{U}) where {T,U}
     end
     return [monos[I] for I in values(buckets)]
 end
-function sign_symmetry(
-    monos::AbstractVector{<:MP.AbstractMonomial},
-    n,
-    ::Type{T},
-    gram_monos,
-) where {T}
+function _sign_partition(monos)
+    vars = MP.variables(monos)
+    T = appropriate_type(length(vars))
     r = xor_complement(
-        (binary_exponent(MP.exponents(mono), T) for mono in monos),
-        n,
+        (binary_exponent(m, vars, T) for m in monos),
+        length(vars),
         T,
     )
-    return buckets_sign_symmetry(gram_monos, r, T, appropriate_type(length(r)))
+    return basis ->
+        buckets_sign_symmetry(basis, vars, r, T, appropriate_type(length(r)))
 end
+
 function sparsity(
     monos::AbstractVector{<:MP.AbstractMonomial},
     ::SignSymmetry,
     gram_monos::AbstractVector{<:MP.AbstractMonomial},
 )
-    n = MP.nvariables(monos)
-    return sign_symmetry(monos, n, appropriate_type(n), gram_monos)
+    return _sign_partition(monos)(gram_monos)
+end
+
+function _localizing_sparsity(
+    monos,
+    ::SignSymmetry,
+    gram_monos,
+    inequalities,
+    equalities,
+)
+    # Each inequality must keep its sign under the group action. Its SOS
+    # multiplier can then be averaged over the same group as the objective.
+    support = collect(monos)
+    for (_, generator) in inequalities
+        append!(support, generator)
+    end
+    partition = _sign_partition(MP.monomial_vector(support))
+    return partition(gram_monos),
+    [partition(basis) for (basis, _) in inequalities]
 end
 
 # A sign symmetry `s` of `p` can be used to block-diagonalize the Gram matrix

@@ -281,7 +281,7 @@ MP.variables(p::DummyPolynomial) = MP.variables(p.monomials)
 function sparsity(
     poly,
     domain::SemialgebraicSets.BasicSemialgebraicSet,
-    sp::Monomial,
+    sp::Union{SignSymmetry,Monomial},
     certificate::SumOfSquares.Certificate.AbstractPreorderCertificate,
 )
     processed =
