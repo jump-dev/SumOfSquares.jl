@@ -398,6 +398,66 @@ combined_blocks = block_sizes(gram_matrix(con_ref))
 @test length(combined_blocks) == 80 #src
 combined_blocks
 
+# ## Applying the same sparsity patterns to a JuMP QCQP
+#
+# Pass the pattern to `SumOfSquares.Optimizer` when switching the optimizer.
+# The relaxation stores the sparse SOS constraint under `:certificate`, so we
+# can inspect its Gram blocks just as we did above.
+
+function sparse_qcqp!(model, pattern)
+    solver = optimizer_with_attributes(Clarabel.Optimizer, "verbose" => false)
+    set_optimizer(model, () -> SumOfSquares.Optimizer(solver; sparsity = pattern))
+    optimize!(model)
+    @test termination_status(model) == MOI.OPTIMAL #src
+    certificate = unsafe_backend(model).relaxation[:certificate]
+    return objective_bound(model), block_sizes(gram_matrix(certificate))
+end
+
+# To isolate the effect of the formulation, also give the optimizer the
+# handwritten polynomials as an ordinary JuMP QCQP. Substituting JuMP
+# variables for the polynomial variables preserves each constraint.
+
+compact_qcqp = Model()
+@variable(compact_qcqp, u[eachindex(x)])
+@objective(compact_qcqp, Min, f(x => u))
+for g in ineqs
+    @constraint(compact_qcqp, g(x => u) >= 0)
+end
+for h in eqs
+    @constraint(compact_qcqp, h(x => u) == 0)
+end
+
+patterns = [
+    Sparsity.Variable(),
+    Sparsity.Monomial(ChordalCompletion(), 1, true),
+    Sparsity.VariableMonomial(),
+]
+compact_results = [sparse_qcqp!(compact_qcqp, p) for p in patterns]
+power_results = [sparse_qcqp!(qcqp, p) for p in patterns]
+@test last.(compact_results) == [correlative_blocks, term_blocks, combined_blocks] #src
+@test first.(compact_results) ≈ [correlative_bound, term_bound, combined_bound] atol = 0.005 #src
+[(length(blocks), maximum(blocks), bound) for (bound, blocks) in power_results]
+
+# The compact QCQP gives the same sorted block sizes and bounds as the
+# handwritten SOS constraints for all three patterns. For the PowerModels
+# QCQP the largest block drops from 119 to 6 with the combined pattern.
+# Correlative sparsity produces the same block-size distribution as the
+# compact formulation plus 80 blocks of size two. The combined PowerModels
+# bound is tighter on this instance. The compact column reports the explicit
+# SOS certificate for each pattern, including the dense baseline. Blocks
+# are reported as count × largest size.
+#
+# | Pattern | PowerModels blocks | Compact blocks | PowerModels bound | Compact bound |
+# |:--------|-----------------------------:|-------------------------:|------------------:|--------------:|
+# | Dense | 1 × 119 | 1 × 36 | 2178.08 | 2178.08 |
+# | Correlative | 108 × 7 | 28 × 7 | 2178.08 | 2178.08 |
+# | Term | 80 × 7 | 25 × 6 | 2178.08 | 2178.08 |
+# | Combined | 142 × 6 | 80 × 5 | 2177.09 | 2175.66 |
+
+@test [(length(b), maximum(b)) for (_, b) in power_results] == [(108, 7), (80, 7), (142, 6)] #src
+@test last(power_results[1]) == sort([correlative_blocks; fill(2, num_variables(qcqp) - length(x))]; rev = true) #src
+@test first.(power_results) ≈ [2178.0803, 2178.0798, 2177.0860] atol = 0.01 #src
+
 # ## Summary
 #
 # On this instance the authors' `pop_opf_real` model has 115 inequalities and
