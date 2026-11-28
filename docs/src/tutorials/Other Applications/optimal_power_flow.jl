@@ -453,6 +453,14 @@ power_results = [sparse_qcqp!(qcqp, p) for p in patterns]
 # | Correlative | 108 × 7 | 28 × 7 | 2178.08 | 2178.08 |
 # | Term | 80 × 7 | 25 × 6 | 2178.08 | 2178.08 |
 # | Combined | 142 × 6 | 80 × 5 | 2177.09 | 2175.66 |
+#
+# Each size-six PowerModels block contains the constant monomial and five
+# voltage components. PowerModels bounds each component `u` by `±vmax`,
+# which already follows from `vr² + vi² ≤ vmax²`. The linear monomial `u`
+# in these bounds supplies the edge between `1` and `u` in the term graph.
+# Keeping the 80 branch-flow variables and dropping only the component
+# bounds gives a largest block of size five. Adding those same bounds to
+# the compact QCQP gives a largest block of size six.
 
 @test [(length(b), maximum(b)) for (_, b) in power_results] == [(108, 7), (80, 7), (142, 6)] #src
 @test last(power_results[1]) == sort([correlative_blocks; fill(2, num_variables(qcqp) - length(x))]; rev = true) #src
