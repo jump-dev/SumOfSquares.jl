@@ -42,16 +42,31 @@ data = PGLib.pglib("pglib_opf_case14_ieee")
 # PowerModels' default AC formulation uses polar voltages, so its branch
 # equations contain sines and cosines. Choose rectangular voltages with
 # `ACRPowerModel` to get a QCQP for this instance. We build one JuMP model
-# and solve it twice.
-# First, Ipopt finds a feasible operating point. Its cost `AC` is an upper
-# bound on the minimum cost.
+# and give it to both solvers. PowerModels bounds each real and imaginary
+# voltage component by `±vmax`. We remove these bounds while retaining
+# the physical limits `vmin² ≤ vr² + vi² ≤ vmax²` at every bus.
 
-import Ipopt
-qcqp = PowerModels.instantiate_model(
+pm = PowerModels.instantiate_model(
     data,
     PowerModels.ACRPowerModel,
     PowerModels.build_opf,
-).model
+)
+qcqp = pm.model
+for component in (:vr, :vi), v in values(PowerModels.var(pm, component))
+    delete_lower_bound(v)
+    delete_upper_bound(v)
+end
+@test num_constraints(qcqp, QuadExpr, MOI.Interval{Float64}) == 14 #src
+
+# Simple variable bounds can guide Ipopt even when implied by a nonlinear
+# constraint. Ipopt uses them to initialize inside the (slightly relaxed)
+# bounds and to limit trial step lengths while nonlinear constraints may
+# still be violated [Wachter2006; Sections 2.2, 3.4 and 3.6](@cite).
+# On case14, Ipopt 3.14.19 took 15 iterations from the PowerModels start
+# both with and without the component bounds. Its feasible cost `AC` gives
+# an upper bound on the minimum.
+
+import Ipopt
 set_optimizer(
     qcqp,
     optimizer_with_attributes(Ipopt.Optimizer, "print_level" => 0),
@@ -408,7 +423,7 @@ function sparse_qcqp!(model, pattern)
     solver = optimizer_with_attributes(Clarabel.Optimizer, "verbose" => false)
     set_optimizer(model, () -> SumOfSquares.Optimizer(solver; sparsity = pattern))
     optimize!(model)
-    @test termination_status(model) == MOI.OPTIMAL #src
+    @test termination_status(model) in (MOI.OPTIMAL, MOI.ALMOST_OPTIMAL) #src
     certificate = unsafe_backend(model).relaxation[:certificate]
     return objective_bound(model), block_sizes(gram_matrix(certificate))
 end
@@ -440,7 +455,7 @@ power_results = [sparse_qcqp!(qcqp, p) for p in patterns]
 
 # The compact QCQP gives the same sorted block sizes and bounds as the
 # handwritten SOS constraints for all three patterns. For the PowerModels
-# QCQP the largest block drops from 119 to 6 with the combined pattern.
+# QCQP the largest block drops from 119 to 5 with the combined pattern.
 # Correlative sparsity produces the same block-size distribution as the
 # compact formulation plus 80 blocks of size two. The combined PowerModels
 # bound is tighter on this instance. The compact column reports the explicit
@@ -451,20 +466,29 @@ power_results = [sparse_qcqp!(qcqp, p) for p in patterns]
 # |:--------|-----------------------------:|-------------------------:|------------------:|--------------:|
 # | Dense | 1 × 119 | 1 × 36 | 2178.08 | 2178.08 |
 # | Correlative | 108 × 7 | 28 × 7 | 2178.08 | 2178.08 |
-# | Term | 80 × 7 | 25 × 6 | 2178.08 | 2178.08 |
-# | Combined | 142 × 6 | 80 × 5 | 2177.09 | 2175.66 |
+# | Term | 80 × 6 | 25 × 6 | 2178.08 | 2178.08 |
+# | Combined | 160 × 5 | 80 × 5 | 2177.09 | 2175.66 |
 #
-# Each size-six PowerModels block contains the constant monomial and five
-# voltage components. PowerModels bounds each component `u` by `±vmax`,
-# which already follows from `vr² + vi² ≤ vmax²`. The linear monomial `u`
-# in these bounds supplies the edge between `1` and `u` in the term graph.
-# Keeping the 80 branch-flow variables and dropping only the component
-# bounds gives a largest block of size five. Adding those same bounds to
-# the compact QCQP gives a largest block of size six.
+# In the dense order-one moment relaxation, positivity gives
+# `E[u]² ≤ E[u²] ≤ E[vr² + vi²] ≤ vmax²` for either voltage component
+# `u`. The component bounds are therefore already implied. Adding them
+# changes the term graph because each linear monomial `u` supplies an edge
+# between `1` and `u`. Restoring the bounds in PowerModels gives four
+# size-six blocks, each containing `1` and five voltage components.
+# Clarabel reports the combined bound here at reduced accuracy.
+#
+# Facial reduction applies when the feasible matrices lie in a proper face
+# of the PSD cone [Zhu2021](@cite). The component bounds
+# themselves admit strictly positive moment slacks. Average any feasible
+# operating point with the one obtained by negating all bus voltages.
+# Both have the same powers and the average has `E[u] = 0` at every bus.
+# A redundant bound can force a zero slack in other cases. For example,
+# adding `pᵍ ≥ 0` for a generator fixed at `pᵍ = 0` forces the associated
+# scalar moment slack to vanish at every feasible point.
 
-@test [(length(b), maximum(b)) for (_, b) in power_results] == [(108, 7), (80, 7), (142, 6)] #src
+@test [(length(b), maximum(b)) for (_, b) in power_results] == [(108, 7), (80, 6), (160, 5)] #src
 @test last(power_results[1]) == sort([correlative_blocks; fill(2, num_variables(qcqp) - length(x))]; rev = true) #src
-@test first.(power_results) ≈ [2178.0803, 2178.0798, 2177.0860] atol = 0.01 #src
+@test first.(power_results) ≈ [2178.0799, 2178.0804, 2177.0873] atol = 0.01 #src
 
 # ## Summary
 #
