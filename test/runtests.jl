@@ -45,6 +45,7 @@ include("Mock/mock_tests.jl")
 # converted to be used with `MockOptimizer` and moved to `test/Tests`
 include("optimizer.jl")
 include("interval_products.jl")
+include("facial_reduction.jl")
 include("solvers.jl")
 include("sospoly.jl")
 include("sosquartic.jl")

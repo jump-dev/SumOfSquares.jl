@@ -68,6 +68,8 @@ include("utilities.jl")
 include("constraints.jl")
 include("variables.jl")
 include("optimizer.jl")
+include("FacialReduction/FacialReduction.jl")
+export FacialReduction
 
 export FirstMomentRounding, GaussianRounding
 export heuristic_projection, round_solution, rounding_candidates
