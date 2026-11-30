@@ -12,6 +12,7 @@ PolyJuMP.AbstractPolynomialOptimizer
 PolyJuMP.AbstractRelaxationOptimizer
 PolyJuMP.nonnegativity_cone
 PolyJuMP.matrix_nonnegativity_cone
+PolyJuMP.nonnegativity_constraint
 PolyJuMP.recover_solutions
 PolyJuMP.MultiplierMaxdegree
 ```

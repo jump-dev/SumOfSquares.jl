@@ -154,8 +154,13 @@ function test_optimizer_multiplier_maxdegree()
     optimize!(model)
     @test termination_status(model) == MOI.OPTIMAL
     @test objective_bound(model) ≈ -1 atol = 1e-6
-    # `t` and the constant multiplier of `con`
-    @test num_variables(unsafe_backend(model).relaxation) == 2
+    # `con` is in the domain of the SOS constraint so its multiplier is created
+    # by the SOS constraint and `t` is the only variable
+    relaxation = unsafe_backend(model).relaxation
+    @test num_variables(relaxation) == 1
+    # The multiplier of `con` is constant
+    multiplier = only(lagrangian_multipliers(relaxation[:certificate]))
+    @test length(multiplier.basis) == 1
     # The minimizer `-1` is the atom of the moment matrix
     @test result_count(model) == 1
     @test primal_status(model) == MOI.FEASIBLE_POINT
@@ -165,8 +170,10 @@ function test_optimizer_multiplier_maxdegree()
     optimize!(model)
     @test termination_status(model) == MOI.OPTIMAL
     @test objective_bound(model) ≈ -1 atol = 1e-6
-    # `t` and the quadratic multiplier of `con`
-    @test num_variables(unsafe_backend(model).relaxation) == 4
+    # The multiplier of `con` is quadratic
+    relaxation = unsafe_backend(model).relaxation
+    multiplier = only(lagrangian_multipliers(relaxation[:certificate]))
+    @test length(multiplier.basis) == 2
     @test result_count(model) == 1
     @test value(a) ≈ -1 rtol = 1e-3
 end
