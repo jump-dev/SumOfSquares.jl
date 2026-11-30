@@ -50,15 +50,49 @@ MOI.get(model, FacialReduction.ReductionCount()) # one successful pass
 MOI.get(model, FacialReduction.ReducedFace(), VariableInSetRef(X)) # spans e₂
 ```
 
-The same optimizer factory can be passed to `SOSModel`. At each pass, an LP
-searches for a diagonally dominant exposing matrix as in [PermenterParrilo2018](@cite).
-Its rank-one generators have directions eᵢ or eᵢ ± eⱼ. A positive coefficient
-therefore forces a coordinate to vanish or two coordinates to agree up to sign.
-The wrapper verifies the exposing relation against the exact rational values
-of the floating-point input before reducing a block. It calls the final solver
-when the search finds no verified direction or reaches the pass limit. An SDP
-can still lack strict feasibility when its exposing directions are outside
-this search cone. A limit of zero skips the searches.
+The same optimizer factory works with `SOSModel`. At each face the default
+search tries diagonal dominance (DD) first. If it finds no verified direction,
+it tries scaled diagonal dominance (SDD). To start directly with SDD, or
+search the entire PSD cone, select the cone type when constructing the wrapper
+or set the optimizer attribute before the solve.
+
+```@example facial-reduction
+const DD = SumOfSquares.DiagonallyDominantConeTriangle
+const SDD = SumOfSquares.ScaledDiagonallyDominantConeTriangle
+const PSDTriangle = MOI.PositiveSemidefiniteConeTriangle
+
+model = Model(() -> FacialReduction.Optimizer(Clarabel.Optimizer; search_cones = SDD))
+set_optimizer_attribute(model, FacialReduction.SearchCones(), PSDTriangle)
+# Try all three in order at each face.
+set_optimizer_attribute(model, FacialReduction.SearchCones(), (DD, SDD, PSDTriangle))
+get_optimizer_attribute(model, FacialReduction.SearchCones())
+```
+
+| Search | Subproblem | Directions available |
+|:-------|:-----------|:---------------------|
+| DD | LP | Coordinate vectors and equally weighted pairs eᵢ ± eⱼ |
+| SDD | SOCP | Arbitrarily weighted pairs a eᵢ + b eⱼ |
+| PSD | SDP | Arbitrary vectors, including dense ones |
+
+These directions generate the exposing matrices by sums of outer products
+[PermenterParrilo2018; Section 3.2](@cite). For example, the constraint
+vᵀXv = 0 on a PSD matrix forces Xv = 0. If this is the only constraint and
+v = (1, 2, 0), SDD can find the exposing ray vvᵀ. DD misses it because its
+first row fails diagonal dominance. For v = (1, 2, 3), only the full PSD
+search can find the ray. DD and SDD use the same SumOfSquares bridges as
+Gram matrix variables. The optimizer supplied with `search_solver` must
+support the selected searches. An LP-only solver can use `search_cones = DD`.
+
+The search normalizes the total trace of the exposing blocks to one. After
+finding a witness it searches for positive trace on the remaining kernel,
+adding independent witnesses before counting the pass. The wrapper verifies
+cone membership and the exposing equations against the exact rational values
+of the input and computes the kernel in the original coordinates. A full PSD
+search removes the cone approximation, but a numerical solve or rational
+reconstruction can still fail, including when every exposing ray requires
+irrational coefficients. When all selected searches end without a verified
+direction, or the pass limit is reached, the wrapper solves the current SDP.
+A limit of zero skips the searches.
 
 After a reduction, the wrapper appends one result with dual status
 `MOI.REDUCTION_CERTIFICATE`. When all passes admit a common original exposing
@@ -81,6 +115,7 @@ zero and off-diagonal entry one in its second row.
 ```@docs
 SumOfSquares.FacialReduction.Optimizer
 SumOfSquares.FacialReduction.MaxReductions
+SumOfSquares.FacialReduction.SearchCones
 SumOfSquares.FacialReduction.ReductionCount
 SumOfSquares.FacialReduction.ReducedFace
 ```

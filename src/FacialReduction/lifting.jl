@@ -1,5 +1,5 @@
 struct Step
-    before::Vector{SP.SparseMatrixCSC{Int,Int}}
+    before::Vector{SP.SparseMatrixCSC{Q,Int}}
     witness::Vector{Q} # in original packed covector coordinates
 end
 
@@ -13,6 +13,9 @@ function _matrix(v, n)
 end
 
 function _compress(b, U, v)
+    if eltype(v) == Float64
+        U = Float64.(U)
+    end
     if b.set isa PSD
         return U' * _matrix(v[b.rows], size(U, 1)) * U
     end
@@ -98,7 +101,7 @@ function _lift(y, steps, blocks, F)
     end
     for b in blocks
         if b.set isa PSD && !isempty(b.rows)
-            M = _matrix(z[b.rows], length(b.label))
+            M = _matrix(z[b.rows], size(b.basis, 1))
             if LA.eigmin(LA.Symmetric(M)) < -tol * max(1, LA.opnorm(M, Inf))
                 return nothing
             end
@@ -109,21 +112,41 @@ function _lift(y, steps, blocks, F)
     return z
 end
 
-# Exact PSD and rank test for a reconstructed original-space certificate.
-function _psd_rank(A)
+# Symmetric elimination over the rationals. At a zero pivot the rest of
+# the column must vanish for the matrix to be PSD. The unscaled upper
+# triangular rows at positive pivots give equations for its kernel.
+function _psd_echelon(A)
     S = copy(A)
-    rank = 0
+    pivots = Int[]
     for i in axes(S, 1)
         d = S[i, i]
         v = @view S[(i+1):end, i]
         if d < 0 || (iszero(d) && !all(iszero, v))
-            return -1
+            return nothing
         elseif d > 0
-            rank += 1
+            push!(pivots, i)
             S[(i+1):end, (i+1):end] .-= v * v' / d
         end
     end
-    return rank
+    return S, pivots
+end
+
+function _kernel(echelon)
+    S, pivots = echelon
+    free = setdiff(axes(S, 1), pivots)
+    basis = _identity(size(S, 1))[:, free]
+    if isempty(pivots) || isempty(free)
+        return free, basis
+    end
+    N = Matrix(basis)
+    for i in Iterators.reverse(pivots), j in eachindex(free)
+        N[i, j] =
+            -LA.dot(
+                view(S, i, (i+1):size(S, 1)),
+                view(N, (i+1):size(N, 1), j),
+            ) / S[i, i]
+    end
+    return free, SP.sparse(N)
 end
 
 # Test the deepest face first. A later block coupling can prevent the last
@@ -153,8 +176,11 @@ function _combined_witness(steps, blocks, face)
     end
     for (b, U) in zip(blocks, face)
         if b.set isa PSD
-            M = _matrix(y[b.rows], length(b.label))
-            if !iszero(M*U) || _psd_rank(M) != size(U, 1)-size(U, 2)
+            M = _matrix(y[b.rows], size(b.basis, 1))
+            echelon = _psd_echelon(M)
+            if isnothing(echelon) ||
+               !iszero(M*U) ||
+               length(last(echelon)) != size(U, 1)-size(U, 2)
                 return nothing
             end
         elseif b.set isa MOI.Nonnegatives
