@@ -509,6 +509,65 @@ power_results = [sparse_qcqp!(qcqp, p) for p in patterns]
 # with positive diagonal in every retained PSD block, and strict positivity
 # of every retained nonnegative scalar. This tests the entire feasible SDP,
 # independently of the ranks at an optimal solution.
+#
+# ### Can we eliminate the eight Gram rows earlier?
+#
+# Both sparsity patterns start from a maximum-degree basis in each variable
+# clique. The Newton post-filter already in SumOfSquares tracks signs of
+# monomial coefficients. Here the analogous check belongs after choosing the
+# sparse blocks and accounting for equalities. Express their products in the
+# same quotient basis as the target polynomial. If a coefficient equation has
+# zero right-hand side and its only term is a nonzero multiple of a Gram
+# diagonal, discard that basis element from its block. Reinserting a zero
+# row and column recovers the original certificate. This keeps both the
+# PowerModels equations and the first-order relaxation intact. A prototype
+# found all eight diagonals in one pass for both patterns without using
+# generator labels or solving an auxiliary optimization problem.
+#
+# Generator 5 illustrates why the quotient matters. At bus 8 the generator
+# supplies a single incident branch. In the combined certificate the coefficient
+# row containing its active-power square also contains the outgoing active-flow
+# square, and the reactive-power row likewise contains the reactive-flow square.
+# The thermal-limit multiplier contributes to both rows. Inspecting only the
+# support of the generation cost would miss these contributions.
+#
+# Modeling the generator interval as `(p - l) * (u - p) ≥ 0` also introduces
+# a square. At order one this gives the moment inequality
+# `E[p²] ≤ (l + u) E[p] - l*u`, whereas the two linear bounds constrain
+# `E[p]`. The encodings agree at physical operating points and can produce
+# different sparse relaxations. We tried this rewrite for all active and
+# reactive generator bounds, using an equality when the endpoints coincide.
+# The same coefficient check found zero diagonals to remove. Clarabel returned
+# `OPTIMAL` for both patterns, with bounds of 2178.08033 (correlative) and
+# 2177.08537 (combined). This check only detects isolated diagonal terms.
+#
+# Some Gram faces depend on coefficient values. For example, in the basis
+# `[x, y]`, the Gram matrix of `(x - y)²` has diagonal `(1, 1)` and kernel
+# spanned by `(1, 1)`. The polynomial `x² - xy + y²` has the same monomials,
+# signs and Newton polytope, and its Gram matrix is positive definite.
+# For the first polynomial, the single basis element `x - y` gives a strictly
+# feasible scalar Gram representation. Detecting such a face can require a
+# change of basis beyond deleting monomials. See [Permenter2014](@cite)
+# for the connection between SOS basis selection and facial reduction.
+#
+# ### Does facial reduction save time on case14?
+#
+# The following wall times start with parsed case14 data and include building a
+# fresh PowerModels QCQP, constructing its SOS relaxation, and solving it.
+# They are medians of 3 warmed runs on an Intel Core Ultra 7 265H, with
+# one Julia thread, one BLAS thread, Clarabel 0.11.1 and component bounds
+# removed. The wrapper uses its default DD and SDD searches and recovers the
+# result in the original SDP.
+#
+# | Sparsity | Direct Clarabel | With facial reduction |
+# |:--|--:|--:|
+# | Correlative | 52.5 s | 88.5 s |
+# | Combined | 51.4 s | 87.1 s |
+#
+# With combined sparsity, Clarabel returned `ALMOST_OPTIMAL` directly and
+# `OPTIMAL` with the wrapper. Applying only the earlier basis deletion gave
+# `ALMOST_OPTIMAL` with bound 2177.08724. Correlative sparsity gave `OPTIMAL`
+# with all three approaches.
 
 @test [(length(b), maximum(b)) for (_, b) in power_results] == [(108, 7), (80, 6), (160, 5)] #src
 @test last(power_results[1]) == sort([correlative_blocks; fill(2, num_variables(qcqp) - length(x))]; rev = true) #src
