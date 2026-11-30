@@ -1,14 +1,27 @@
 module FacialReduction
 
+import SumOfSquares as SOS
 import JuMP
 import LinearAlgebra as LA
 import MathOptInterface as MOI
 import SparseArrays as SP
 const Q = Rational{BigInt}
 const PSD = MOI.PositiveSemidefiniteConeTriangle
+const DD = SOS.DiagonallyDominantConeTriangle
+const SDD = SOS.ScaledDiagonallyDominantConeTriangle
 const Cone = Union{PSD,MOI.Zeros,MOI.Nonnegatives}
 const VF = Union{MOI.VectorOfVariables,MOI.VectorAffineFunction{Float64}}
 const SF = Union{MOI.VariableIndex,MOI.ScalarAffineFunction{Float64}}
+
+"""
+    SearchCones()
+
+Ordered exposing-matrix cones to try at each face. Defaults to
+`(SumOfSquares.DiagonallyDominantConeTriangle,
+SumOfSquares.ScaledDiagonallyDominantConeTriangle)`. A single cone type
+selects a direct search, including `MOI.PositiveSemidefiniteConeTriangle`.
+"""
+struct SearchCones <: MOI.AbstractOptimizerAttribute end
 
 """
     MaxReductions()

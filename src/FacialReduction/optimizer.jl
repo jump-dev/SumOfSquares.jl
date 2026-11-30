@@ -1,11 +1,11 @@
 """
     FacialReduction.Optimizer(solver; search_solver=solver,
-                             max_reductions=typemax(Int))
+                             search_cones=(DD, SDD), max_reductions=typemax(Int))
 
-Wrap an SDP optimizer factory. Before the final solve, search for exposing
-vectors using the Permenter–Parrilo diagonally dominant LP approximation.
-An LP without a verified direction ends preprocessing. A separate LP solver
-can be supplied with `search_solver`. Configure inner optimizers using
+Wrap an SDP optimizer factory. Before the final solve, try the ordered
+[`FacialReduction.SearchCones`](@ref) at each face until one yields a verified
+exposing vector. Use `search_solver` to supply a separate optimizer supporting
+the selected cones. Configure inner optimizers using
 `optimizer_with_attributes`. Supports real affine SDPs in MOI triangle
 coordinates, equalities and orthants, with standard MOI bridges for other
 representations.
@@ -20,6 +20,7 @@ If reverse dual recovery fails, the primal is available with dual status
 mutable struct Optimizer <: MOI.AbstractOptimizer
     solver::Any
     search_solver::Any
+    cones::Tuple{Vararg{DataType}}
     limit::Int
     silent::Bool
     cache::MOI.Utilities.Model{Float64}
@@ -35,11 +36,13 @@ end
 function Optimizer(
     solver;
     search_solver = solver,
+    search_cones = (DD, SDD),
     max_reductions = typemax(Int),
 )
     opt = Optimizer(
         solver,
         search_solver,
+        (),
         0,
         false,
         MOI.Utilities.Model{Float64}(),
@@ -51,6 +54,7 @@ function Optimizer(
         0,
         0.0,
     )
+    MOI.set(opt, SearchCones(), search_cones)
     MOI.set(opt, MaxReductions(), max_reductions)
     return opt
 end
@@ -65,10 +69,23 @@ function _model(factory, silent)
 end
 
 MOI.get(::Optimizer, ::MOI.SolverName) = "Permenter-Parrilo facial reduction"
-MOI.supports(::Optimizer, ::Union{MOI.Silent,MaxReductions}) = true
+MOI.supports(::Optimizer, ::Union{MOI.Silent,MaxReductions,SearchCones}) = true
 MOI.get(opt::Optimizer, ::MOI.Silent) = opt.silent
 function MOI.set(opt::Optimizer, ::MOI.Silent, silent::Bool)
     opt.silent = silent
+    return
+end
+MOI.get(opt::Optimizer, ::SearchCones) = opt.cones
+function MOI.set(opt::Optimizer, ::SearchCones, value)
+    cones = value isa Tuple ? value : (value,)
+    if isempty(cones) || !all(c -> c in (DD, SDD, PSD), cones)
+        throw(
+            ArgumentError(
+                "search_cones requires DD, SDD or PSD triangle cone types",
+            ),
+        )
+    end
+    opt.cones = cones
     return
 end
 MOI.get(opt::Optimizer, ::MaxReductions) = opt.limit
@@ -152,7 +169,7 @@ end
 
 function _weights(b)
     return b.set isa PSD ?
-           [i == j ? 1 : 2 for j in eachindex(b.label) for i in 1:j] :
+           [i == j ? 1 : 2 for j in axes(b.basis, 1) for i in 1:j] :
            ones(Int, length(b.rows))
 end
 
@@ -165,10 +182,11 @@ function _solve!(opt)
         if isnothing(found)
             break
         end
-        y, atoms = found
+        y, kernels = found
         push!(steps, Step(_embedding.(blocks), y))
-        for a in atoms
-            _identify!(blocks[a.block].label, a.i, a.j, -a.sign)
+        for (b, (free, N)) in zip(blocks, kernels)
+            b.reps = b.reps[free]
+            b.basis = b.basis * N
         end
     end
     m = _model(opt.solver, opt.silent)
@@ -191,7 +209,7 @@ function _solve!(opt)
         opt.blocks[b.index] = b
         if !isempty(keep)
             cone =
-                b.set isa PSD ? PSD(length(_reps(b))) :
+                b.set isa PSD ? PSD(length(b.reps)) :
                 MOI.Nonnegatives(length(keep))
             retained[b.index] =
                 JuMP.@constraint(m, _affine(F[b.rows[keep], :], x) in cone)
@@ -216,7 +234,7 @@ function _solve!(opt)
             push!(opt.duals, nothing)
             continue
         end
-        y = E' * Float64[JuMP.dual(c; result = i) for c in eq]
+        y = Float64.(E)' * Float64[JuMP.dual(c; result = i) for c in eq]
         for (b, (keep, _)) in zip(blocks, maps)
             if !isempty(keep)
                 d = JuMP.dual(retained[b.index]; result = i)
@@ -236,7 +254,7 @@ end
 
 MOI.get(opt::Optimizer, ::ReductionCount) = opt.count
 function MOI.get(opt::Optimizer, ::ReducedFace, ci::MOI.ConstraintIndex)
-    return _embedding(opt.blocks[ci])
+    return copy(_embedding(opt.blocks[ci]))
 end
 MOI.get(opt::Optimizer, ::MOI.SolveTimeSec) = opt.time
 function MOI.get(opt::Optimizer, ::MOI.TerminationStatus)

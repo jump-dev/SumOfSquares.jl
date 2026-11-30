@@ -136,7 +136,13 @@ end
         searched[] += 1
         return Clarabel.Optimizer()
     end
-    m = JuMP.Model(() -> FR.Optimizer(Clarabel.Optimizer; search_solver))
+    m = JuMP.Model(
+        () -> FR.Optimizer(
+            Clarabel.Optimizer;
+            search_solver,
+            search_cones = FR.DD,
+        ),
+    )
     JuMP.set_silent(m)
     X = JuMP.@variable(m, X[1:2, 1:2], PSD)
     JuMP.@constraint(m, X[1, 1] + 4X[1, 2] + 4X[2, 2] == 0)
@@ -149,6 +155,124 @@ end
     @test searched[] == 1
     @test MOI.get(m, FR.ReductionCount()) == 0
     @test JuMP.result_count(m) == 1
+end
+
+@testset "Weighted and dense exposing matrices" begin
+    DD = SumOfSquares.DiagonallyDominantConeTriangle
+    SDD = SumOfSquares.ScaledDiagonallyDominantConeTriangle
+    PSD = MOI.PositiveSemidefiniteConeTriangle
+    for (v, choices, expected, searches) in (
+        ([1, 2, 0], DD, 0, 1),
+        ([1, 2, 0], SDD, 1, 1),
+        ([3, 1, 0], SDD, 1, 1),
+        ([1, 2, 0], nothing, 1, 2),
+        ([1, 2, 3], SDD, 0, 1),
+        ([1, 2, 3], PSD, 1, 1),
+        ([1, 2, 3], (DD, SDD, PSD), 1, 3),
+    )
+        called = Ref(0)
+        search_solver = function ()
+            called[] += 1
+            return Clarabel.Optimizer()
+        end
+        m = JuMP.Model(
+            () -> FR.Optimizer(
+                Clarabel.Optimizer;
+                search_solver,
+                max_reductions = 1,
+            ),
+        )
+        JuMP.set_silent(m)
+        if !isnothing(choices)
+            JuMP.set_optimizer_attribute(m, FR.SearchCones(), choices)
+        end
+        X = JuMP.@variable(m, X[1:3, 1:3], PSD)
+        C = JuMP.VariableInSetRef(X)
+        a = JuMP.@constraint(
+            m,
+            sum(v[i] * v[j] * X[i, j] for i in 1:3, j in 1:3) == 0
+        )
+        b = JuMP.@constraint(m, X[3, 3] == 1)
+        JuMP.@objective(m, Min, X[3, 3])
+        JuMP.optimize!(m)
+        @test called[] == searches
+        @test MOI.get(m, FR.ReductionCount()) == expected
+        @test JuMP.result_count(m) == 1 + expected
+        if expected == 1
+            U = MOI.get(m, FR.ReducedFace(), C)
+            @test size(U) == (3, 2)
+            @test iszero(v' * U)
+            @test U[2:3, :] == LA.I(2)
+            @test JuMP.is_solved_and_feasible(m; dual = true)
+            @test LA.norm(JuMP.value.(X) * v) < 1e-7
+            @test JuMP.value(b) ≈ 1
+            @test JuMP.dual_status(m; result = 2) == MOI.REDUCTION_CERTIFICATE
+            Y = JuMP.dual(C; result = 2)
+            @test LA.tr(Y) > 0
+            @test Y ≈ -JuMP.dual(a; result = 2) * v * v'
+            @test abs(JuMP.dual(b; result = 2)) < 1e-8
+            Z = JuMP.dual(C)
+            @test LA.eigmin(Z) >= -1e-7
+            @test Z + JuMP.dual(a) * v * v' ≈
+                  LA.Diagonal([0, 0, 1-JuMP.dual(b)]) atol = 1e-7
+        end
+    end
+    opt = FR.Optimizer(Clarabel.Optimizer)
+    @test MOI.get(opt, FR.SearchCones()) == (DD, SDD)
+    @test_throws ArgumentError MOI.set(opt, FR.SearchCones(), ())
+    @test_throws ArgumentError MOI.set(opt, FR.SearchCones(), (PSD, MOI.Zeros))
+end
+
+@testset "Combine extreme witnesses in one pass" begin
+    function search_solver()
+        mock = MOI.Utilities.MockOptimizer(MOI.Utilities.Model{Float64}())
+        MOI.Utilities.set_mock_optimize!(
+            mock,
+            m -> MOI.Utilities.mock_optimize!(m, [1.0, 0.0, 0.0]),
+            m -> MOI.Utilities.mock_optimize!(m, [0.0, 1.0, 0.0]),
+        )
+        return mock
+    end
+    m = JuMP.Model(
+        () -> FR.Optimizer(
+            JuMP.optimizer_with_attributes(
+                Clarabel.Optimizer,
+                MOI.Silent() => true,
+            );
+            search_solver,
+            max_reductions = 1,
+        ),
+    )
+    x = JuMP.@variable(m, x)
+    # Two orthant coordinates are identically zero. A simplex search can
+    # return a vertex of the unit-trace slice, exposing only one at a time.
+    c = JuMP.@constraint(m, [0, 0, x] in MOI.Nonnegatives(3))
+    JuMP.@objective(m, Min, x)
+    JuMP.optimize!(m)
+    @test MOI.get(m, FR.ReducedFace(), c) == reshape([0, 0, 1], 3, 1)
+    @test all(>(0), JuMP.dual(c; result = 2)[1:2])
+end
+
+@testset "Further reduction inside a dense face" begin
+    m = model()
+    JuMP.set_optimizer_attribute(
+        m,
+        FR.SearchCones(),
+        MOI.PositiveSemidefiniteConeTriangle,
+    )
+    X = JuMP.@variable(m, X[1:4, 1:4], PSD)
+    C = JuMP.VariableInSetRef(X)
+    JuMP.@constraint(m, sum(X[i, j] for i in 1:3, j in 1:3) == 0)
+    JuMP.@constraint(m, X[2, 2] + 2sum(X[i, 4] for i in 1:3) == 0)
+    JuMP.@constraint(m, X[4, 4] == 1)
+    JuMP.@objective(m, Min, X[3, 3])
+    JuMP.optimize!(m)
+    @test MOI.get(m, FR.ReductionCount()) == 2
+    U = MOI.get(m, FR.ReducedFace(), C)
+    @test U == [-1 0; 0 0; 1 0; 0 1]
+    @test JuMP.objective_value(m) ≈ 0 atol = 1e-7
+    @test JuMP.dual_status(m; result = 2) == MOI.REDUCTION_CERTIFICATE
+    @test LA.rank(JuMP.dual(C; result = 2); atol = 1e-8) == 1
 end
 
 @testset "Mixed cones and rays" begin
