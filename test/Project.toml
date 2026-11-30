@@ -25,6 +25,7 @@ TypedPolynomials = "afbbf031-7a57-5f58-a1b9-b774a0fad08d"
 
 [sources]
 SumOfSquares = {path = ".."}
+PolyJuMP = {url = "https://github.com/jump-dev/PolyJuMP.jl", rev = "bl/nonnegativity_constraint"}
 
 [compat]
 DynamicPolynomials = "0.7"

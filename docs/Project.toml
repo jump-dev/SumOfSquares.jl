@@ -52,3 +52,4 @@ SymbolicWedderburn = "0.5"
 
 [sources]
 SumOfSquares = {path = ".."}
+PolyJuMP = {url = "https://github.com/jump-dev/PolyJuMP.jl", rev = "bl/nonnegativity_constraint"}
