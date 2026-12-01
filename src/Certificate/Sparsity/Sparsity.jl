@@ -2,6 +2,8 @@ module Sparsity
 
 import MutableArithmetics as MA
 import StarAlgebras as SA
+import MathOptInterface as MOI
+import SparseArrays
 import MultivariatePolynomials as MP
 const _APL = MP.AbstractPolynomialLike
 import MultivariateBases as MB
