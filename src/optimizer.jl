@@ -79,7 +79,7 @@ MOI.supports(::Optimizer, ::RelaxationCertificate) = true
 MOI.get(model::Optimizer, ::RelaxationCertificate) = model.certificate
 function MOI.set(model::Optimizer, ::RelaxationCertificate, certificate)
     model.certificate = certificate
-    PolyJuMP._invalidate!(model)
+    PolyJuMP.invalidate!(model)
     return
 end
 

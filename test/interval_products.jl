@@ -55,6 +55,9 @@ end
     optimize!(qcqp)
     @test termination_status(qcqp) == MOI.OPTIMAL
     @test objective_bound(qcqp) ≈ 1 atol = 1e-6
+    set_attribute(qcqp, attr, identity)
+    @test termination_status(qcqp) == MOI.OPTIMIZE_NOT_CALLED
+    @test result_count(qcqp) == 0
 end
 
 @testset "Singleton intervals enter the equality ideal" begin
