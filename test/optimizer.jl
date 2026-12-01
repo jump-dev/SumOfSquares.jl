@@ -68,6 +68,84 @@ function test_optimizer_unconstrained()
     @test objective_value(model) ≈ 0 atol = 1e-6
 end
 
+function test_optimizer_sparsity()
+    @polyvar x y z
+    K = @set x^2 + y^2 <= 1 && y^2 + z^2 <= 1
+    for pattern in (
+        Sparsity.Variable(),
+        Sparsity.Monomial(ChordalCompletion(), 1, true),
+        Sparsity.VariableMonomial(),
+        Sparsity.SignSymmetry(),
+    )
+        model = Model(() -> SumOfSquares.Optimizer(SOLVER; sparsity = pattern))
+        @variable(model, u[1:3])
+        @constraint(model, u[1]^2 + u[2]^2 <= 1)
+        @constraint(model, u[2]^2 + u[3]^2 <= 1)
+        @objective(model, Max, u[1] + u[3])
+        optimize!(model)
+        @test termination_status(model) == MOI.OPTIMAL
+        @test objective_bound(model) ≈ 2 atol = 1e-6
+        @test result_count(model) == 0
+        _, reference = _sparse_lower_bound(-x - z, K, pattern)
+        certificate = unsafe_backend(model).relaxation[:certificate]
+        sizes(c) = sort([length(b.basis) for b in gram_matrix(c).blocks])
+        @test sizes(certificate) == sizes(reference)
+        @test maximum(sizes(certificate)) < 4
+    end
+end
+
+function test_optimizer_sign_symmetry_inequality()
+    model = Model(
+        () -> SumOfSquares.Optimizer(
+            SOLVER;
+            sparsity = Sparsity.SignSymmetry(),
+        ),
+    )
+    @variable(model, x >= 1)
+    @variable(model, y)
+    # The objective is even in both variables. The inequality breaks the
+    # sign symmetry of x, allowing odd powers in its certificate.
+    @objective(model, Min, x^4 + y^4)
+    optimize!(model)
+    @test termination_status(model) == MOI.OPTIMAL
+    @test objective_bound(model) ≈ 1 atol = 1e-6
+end
+
+function test_sparse_optimizer_equality()
+    model = Model(
+        () -> SumOfSquares.Optimizer(
+            SOLVER;
+            sparsity = Sparsity.VariableMonomial(),
+        ),
+    )
+    @variable(model, x)
+    @constraint(model, x^2 == 4)
+    @objective(model, Min, x)
+    optimize!(model)
+    @test objective_bound(model) ≈ -2 atol = 1e-6
+end
+
+function test_optimizer_sparse_multiplier_degrees()
+    model = Model(
+        () ->
+            SumOfSquares.Optimizer(SOLVER; sparsity = Sparsity.Variable()),
+    )
+    @variable(model, x)
+    @variable(model, y)
+    matrix = @constraint(model, Symmetric([1 x; x 1]) in PSDCone())
+    equality = @constraint(model, x == y)
+    inequality = @constraint(model, 1 - y^2 >= 0)
+    MOI.set(model, PolyJuMP.MultiplierMaxdegree(), matrix, 0)
+    MOI.set(model, PolyJuMP.MultiplierMaxdegree(), equality, 2)
+    MOI.set(model, PolyJuMP.MultiplierMaxdegree(), inequality, 0)
+    optimize!(model)
+    @test termination_status(model) == MOI.OPTIMAL
+    @test objective_bound(model) ≈ 0 atol = 1e-6
+    @objective(model, Min, x)
+    optimize!(model)
+    @test objective_bound(model) ≈ -1 atol = 1e-6
+end
+
 function test_optimizer_multiplier_maxdegree()
     model = Model(() -> SumOfSquares.Optimizer(SOLVER))
     @variable(model, a)
