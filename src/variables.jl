@@ -128,13 +128,7 @@ function moi_add_variable(
     return Q
 end
 
-function JuMP.add_variable(
-    model::JuMP.AbstractModel,
-    v::PolyJuMP.Variable{<:PosPoly},
-    ::String = "",
-)
-    MCT = matrix_cone_type(v.p)
-    set = matrix_cone(MCT, length(v.p.basis))
+function _add_matrix_cone_bridges(model)
     # FIXME There is no variable bridge mechanism yet:
     #       https://github.com/jump-dev/MathOptInterface.jl/issues/710
     #       so there is no equivalent to `BridgeableConstraint`.
@@ -144,10 +138,21 @@ function JuMP.add_variable(
     #       not use the `generic_variable_bridge`.
     JuMP.add_bridge(model, Bridges.Variable.PositiveSemidefinite2x2Bridge)
     JuMP.add_bridge(model, Bridges.Variable.ScaledDiagonallyDominantBridge)
-    JuMP.add_bridge(model, Bridges.Variable.CopositiveInnerBridge)
     JuMP.add_bridge(model, Bridges.Constraint.EmptyBridge)
     JuMP.add_bridge(model, Bridges.Constraint.PositiveSemidefinite2x2Bridge)
     JuMP.add_bridge(model, Bridges.Constraint.DiagonallyDominantBridge)
+    return
+end
+
+function JuMP.add_variable(
+    model::JuMP.AbstractModel,
+    v::PolyJuMP.Variable{<:PosPoly},
+    ::String = "",
+)
+    MCT = matrix_cone_type(v.p)
+    set = matrix_cone(MCT, length(v.p.basis))
+    _add_matrix_cone_bridges(model)
+    JuMP.add_bridge(model, Bridges.Variable.CopositiveInnerBridge)
     Q = moi_add_variable(backend(model), set, v.binary, v.integer)
     return build_gram_matrix(
         JuMP.VariableRef[JuMP.VariableRef(model, vi) for vi in Q],
