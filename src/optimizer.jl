@@ -1,5 +1,5 @@
 """
-    Optimizer{T}(solver; sparsity = Sparsity.NoPattern())
+    Optimizer{T}(solver; sparsity = Sparsity.NoPattern(), certificate = identity)
 
 Optimizer computing a bound on the objective value of a polynomial
 optimization problem using its Lasserre / Sum-of-Squares relaxation, see
@@ -14,6 +14,11 @@ Pass a `sparsity` pattern, such as `Sparsity.VariableMonomial()`, to build
 the same sparse certificate as an SOS constraint on the polynomial domain.
 The sparse relaxation returns an objective bound. Its block moment matrices
 do not currently support extraction of primal solutions.
+
+Pass a `certificate` as on an SOS constraint, or a function of its default
+certificate. For example, `certificate = Certificate.IntervalProducts` pairs
+opposing affine bounds before computing the multiplier bases. A function
+receives the default certificate for the selected sparsity and degree.
 
 *Polynomial matrix inequalities* `G_k(x) ⪰ 0` are also supported with
 [`SOSMatrixCone`](@ref) as certificate of positive semidefiniteness of their
@@ -33,6 +38,7 @@ mutable struct Optimizer{T} <: PolyJuMP.AbstractRelaxationOptimizer{T}
     multiplier_maxdegree::Dict{MOI.ConstraintIndex,Int}
     solver::Any
     sparsity::Sparsity.Pattern
+    certificate::Any
     relaxation::Union{Nothing,JuMP.GenericModel{T}}
     solutions::Vector{PolyJuMP.Solution{T}}
     feasibility_tolerance::T
@@ -42,6 +48,7 @@ end
 function Optimizer{T}(
     solver;
     sparsity::Sparsity.Pattern = Sparsity.NoPattern(),
+    certificate = identity,
     feasibility_tolerance = sqrt(Base.rtoldefault(T)),
 ) where {T}
     return Optimizer{T}(
@@ -49,6 +56,7 @@ function Optimizer{T}(
         Dict{MOI.ConstraintIndex,Int}(),
         solver,
         sparsity,
+        certificate,
         nothing,
         PolyJuMP.Solution{T}[],
         feasibility_tolerance,
@@ -59,6 +67,21 @@ end
 Optimizer(solver; kws...) = Optimizer{Float64}(solver; kws...)
 
 MOI.get(::Optimizer, ::MOI.SolverName) = "SumOfSquares"
+
+"""
+    RelaxationCertificate()
+
+Optimizer attribute selecting the certificate of the polynomial Lagrangian.
+Accepts the same values as the `certificate` constructor keyword.
+"""
+struct RelaxationCertificate <: MOI.AbstractOptimizerAttribute end
+MOI.supports(::Optimizer, ::RelaxationCertificate) = true
+MOI.get(model::Optimizer, ::RelaxationCertificate) = model.certificate
+function MOI.set(model::Optimizer, ::RelaxationCertificate, certificate)
+    model.certificate = certificate
+    PolyJuMP._invalidate!(model)
+    return
+end
 
 PolyJuMP.nonnegativity_cone(::Optimizer) = SOSCone()
 
@@ -79,7 +102,8 @@ function PolyJuMP.nonnegativity_constraint(
         p in SOSCone(),
         domain = domain,
         maxdegree = maxdegree,
-        sparsity = model.sparsity
+        sparsity = model.sparsity,
+        certificate = model.certificate
     )
 end
 
@@ -111,6 +135,9 @@ function PolyJuMP.recover_solutions(
         return solutions
     end
     ν = MultivariateMoments.moment_matrix(cref)
+    if ν isa MultivariateMoments.BlockDiagonalMomentMatrix
+        return solutions
+    end
     measure = MultivariateMoments.atomic_measure(ν, sqrt(Base.rtoldefault(T)))
     if isnothing(measure)
         return solutions

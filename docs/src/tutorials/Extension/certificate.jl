@@ -107,4 +107,55 @@ optimize!(model)
 @test primal_status(model) == MOI.FEASIBLE_POINT #src
 @test objective_value(model) ≈ 0.8284 rtol=1e-3 #src
 @test length(lagrangian_multipliers(c)) == 7 #src
+@test last(lagrangian_generators(c)) == prod(inequalities(S)) #src
 solution_summary(model)
+
+# The same custom certificate can be passed to the optimizer. Building it
+# from the default Putinar certificate picks up the optimizer's polynomial
+# variables and truncation degree.
+
+function schmudgen(default)
+    ic = SOSC.ideal_certificate(default)
+    return Schmüdgen(ic, SOSCone(), MB.implicit_basis(ic), default.maxdegree)
+end
+pop = Model(() -> SOS.Optimizer(solver; certificate = schmudgen))
+@variable(pop, v[1:2] >= 0)
+@constraint(pop, v[1]^2 + v[2]^2 >= 2)
+@objective(pop, Min, p([x, y] => v))
+optimize!(pop)
+@test objective_bound(pop) ≈ 0.8284 rtol=1e-3 #src
+objective_bound(pop)
+
+# ## Choosing the generators for a QCQP relaxation
+#
+# The optimizer accepts a certificate object or a function that wraps the
+# default certificate, which already knows the polynomial variables, degree
+# and sparsity pattern. Here the JuMP variable keeps both of its bounds.
+# The certificate puts singleton intervals in the equality ideal. To select
+# particular factors, pass `certificate = c -> SOSC.IntervalProducts(c; select)`,
+# where `select(g)` returns true for each factor to consider.
+
+qcqp = Model(() -> SOS.Optimizer(Clarabel.Optimizer; certificate = SOSC.IntervalProducts))
+@variable(qcqp, -1 <= u <= 1)
+@objective(qcqp, Max, u^2)
+optimize!(qcqp)
+@test objective_bound(qcqp) ≈ 1 atol = 1e-6 #src
+objective_bound(qcqp)
+
+# At order one the two linear generators have constant SOS multipliers.
+# They only constrain the first moment to lie in the interval. The moment
+# matrix allows a first moment of zero and an arbitrarily large second
+# moment, so those two generators give no upper bound on this objective.
+# The single generator `(1 + u) * (1 - u)` gives the sharp bound immediately.
+# To see the degree advantage, write `g = u - l`, `h = r - u`, and
+# `w = r - l > 0`. Then `w*g = g² + g*h` and `w*h = h² + g*h`.
+# In a dense certificate of even degree, every SOS multiplier allowed on
+# either linear factor can therefore be absorbed into the free SOS and the
+# multiplier on the product at the same order. Conversely,
+# `w*g*h = g*h² + h*g²` uses degree three to certify a quadratic.
+# Sparse Gram bases may exclude the squares needed by these identities.
+#
+# The Markov–Lukács theorem gives a degree-preserving
+# representation on a nondegenerate interval. Even degrees use the interval
+# product and odd degrees use the two linear factors with SOS multipliers.
+# See [Parrilo, Theorem 3.72](https://sites.math.washington.edu/~thomas/frg/frgbook/SIAMBookFinalvNov12-2012.pdf#page=102).

@@ -111,11 +111,9 @@ end
     LagrangianMultipliers(result_index::Int)
     LagrangianMultipliers()
 
-A constraint attribute fot the `LagrangianMultipliers` associated to the
-inequalities of the domain of a constraint. There is one multiplier per
-inequality and no multiplier for equalities as the equalities are handled by
-reducing the polynomials over the ideal they generate instead of explicitely
-creating multipliers.
+The Gram matrices for the preorder generators returned by
+[`lagrangian_generators`](@ref). Equalities are handled by reduction modulo
+their ideal.
 """
 struct LagrangianMultipliers <: MOI.AbstractConstraintAttribute
     result_index::Int
