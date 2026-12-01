@@ -232,3 +232,58 @@ function MA.promote_operation(
 ) where {S,C}
     return MA.promote_operation(b, C)
 end
+
+# Only real monomial Gram matrices with unit weights have these columns.
+# Other bases, cones, and weights keep their original certificate.
+_filter_gram_bases(cert, cone, basis, rhs, grams, weights) = grams
+
+function _filter_gram_bases(
+    cert::Ideal{<:Union{Variable,VariableMonomial,FixedGramBlocks}},
+    ::Type{MOI.PositiveSemidefiniteConeTriangle},
+    basis::MB.QuotientBasis{<:Any,<:Any,<:MB.SubBasis{MB.Monomial}},
+    rhs,
+    grams::Vector{<:MB.SubBasis{MB.Monomial}},
+    weights,
+)
+    if !cert.sparsity.filter_zero_diagonals ||
+       !all(isone, weights) ||
+       !MP.is_commutative(MP.variables(basis))
+        return grams
+    end
+    columns =
+        Dict(m => j for (j, m) in enumerate(MB.keys_as_monomials(basis.basis)))
+    projection = SparseArrays.sparse(basis.matrix)
+    zero_rhs = iszero.(rhs)
+    while true
+        # (0, 0) means unseen. (-1, 0) means multiple contributors or an
+        # off-diagonal. A positive pair identifies the sole Gram diagonal.
+        owner = fill((0, 0), length(rhs))
+        for (block, gram) in enumerate(grams)
+            monos = MB.keys_as_monomials(gram)
+            for j in eachindex(monos), i in 1:j
+                col = columns[monos[i]*monos[j]]
+                for k in SparseArrays.nzrange(projection, col)
+                    row = SparseArrays.rowvals(projection)[k]
+                    if zero_rhs[row] &&
+                       !iszero(SparseArrays.nonzeros(projection)[k])
+                        owner[row] = if i == j && iszero(first(owner[row]))
+                            (block, i)
+                        else
+                            (-1, 0)
+                        end
+                    end
+                end
+            end
+        end
+        if !any(pair -> first(pair) > 0, owner)
+            return grams
+        end
+        keep = [trues(length(g)) for g in grams]
+        for (block, i) in owner
+            if block > 0
+                keep[block][i] = false
+            end
+        end
+        grams = [SA.sub_basis(g, mask) for (g, mask) in zip(grams, keep)]
+    end
+end
