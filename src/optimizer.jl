@@ -1,5 +1,5 @@
 """
-    Optimizer{T}(solver)
+    Optimizer{T}(solver; sparsity = Sparsity.NoPattern())
 
 Optimizer computing a bound on the objective value of a polynomial
 optimization problem using its Lasserre / Sum-of-Squares relaxation, see
@@ -9,6 +9,11 @@ The level of the hierarchy is chosen for each constraint with the
 `PolyJuMP.MultiplierMaxdegree` constraint attribute.
 The relaxation is solved with `solver` and the bound can be queried with
 `MOI.ObjectiveBound()`.
+
+Pass a `sparsity` pattern, such as `Sparsity.VariableMonomial()`, to build
+the same sparse certificate as an SOS constraint on the polynomial domain.
+The sparse relaxation returns an objective bound. Its block moment matrices
+do not currently support extraction of primal solutions.
 
 *Polynomial matrix inequalities* `G_k(x) ⪰ 0` are also supported with
 [`SOSMatrixCone`](@ref) as certificate of positive semidefiniteness of their
@@ -27,6 +32,7 @@ mutable struct Optimizer{T} <: PolyJuMP.AbstractRelaxationOptimizer{T}
     model::PolyJuMP.Model{T}
     multiplier_maxdegree::Dict{MOI.ConstraintIndex,Int}
     solver::Any
+    sparsity::Sparsity.Pattern
     relaxation::Union{Nothing,JuMP.GenericModel{T}}
     solutions::Vector{PolyJuMP.Solution{T}}
     feasibility_tolerance::T
@@ -35,12 +41,14 @@ end
 
 function Optimizer{T}(
     solver;
+    sparsity::Sparsity.Pattern = Sparsity.NoPattern(),
     feasibility_tolerance = sqrt(Base.rtoldefault(T)),
 ) where {T}
     return Optimizer{T}(
         PolyJuMP.Model{T}(),
         Dict{MOI.ConstraintIndex,Int}(),
         solver,
+        sparsity,
         nothing,
         PolyJuMP.Solution{T}[],
         feasibility_tolerance,
@@ -55,6 +63,25 @@ MOI.get(::Optimizer, ::MOI.SolverName) = "SumOfSquares"
 PolyJuMP.nonnegativity_cone(::Optimizer) = SOSCone()
 
 PolyJuMP.matrix_nonnegativity_cone(::Optimizer) = SOSMatrixCone()
+
+# The domain is given to the SOS constraint so that its sparsity pattern
+# takes the supports of the equalities and inequalities into account.
+function PolyJuMP.nonnegativity_constraint(
+    model::Optimizer,
+    relaxation::JuMP.GenericModel,
+    p,
+    domain::AbstractSemialgebraicSet,
+    maxdegree::Int,
+)
+    return JuMP.@constraint(
+        relaxation,
+        certificate,
+        p in SOSCone(),
+        domain = domain,
+        maxdegree = maxdegree,
+        sparsity = model.sparsity
+    )
+end
 
 """
     PolyJuMP.recover_solutions(model::Optimizer, relaxation, cref, lagrangian)
@@ -77,7 +104,10 @@ function PolyJuMP.recover_solutions(
     lagrangian,
 ) where {T}
     solutions = PolyJuMP.Solution{T}[]
-    if JuMP.termination_status(relaxation) != MOI.OPTIMAL
+    # The moment matrices of a sparse certificate do not support the
+    # extraction of atoms yet
+    if JuMP.termination_status(relaxation) != MOI.OPTIMAL ||
+       !(model.sparsity isa Sparsity.NoPattern)
         return solutions
     end
     ν = MultivariateMoments.moment_matrix(cref)
