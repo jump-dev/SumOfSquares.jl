@@ -23,7 +23,6 @@ mutable struct Optimizer <: MOI.AbstractOptimizer
     cones::Tuple{Vararg{DataType}}
     limit::Int
     silent::Bool
-    cache::MOI.Utilities.Model{Float64}
     final::Union{Nothing,JuMP.Model}
     vars::Dict{MOI.VariableIndex,JuMP.VariableRef}
     blocks::Dict{MOI.ConstraintIndex,Block}
@@ -45,7 +44,6 @@ function Optimizer(
         (),
         0,
         false,
-        MOI.Utilities.Model{Float64}(),
         nothing,
         Dict(),
         Dict(),
@@ -99,9 +97,8 @@ end
 MOI.supports_constraint(::Optimizer, ::Type{<:VF}, ::Type{<:Cone}) = true
 MOI.supports(::Optimizer, ::MOI.ObjectiveFunction{F}) where {F<:SF} = true
 MOI.supports(::Optimizer, ::MOI.ObjectiveSense) = true
-MOI.is_valid(opt::Optimizer, i::MOI.Index) = MOI.is_valid(opt.cache, i)
-MOI.is_empty(opt::Optimizer) = MOI.is_empty(opt.cache) && isnothing(opt.final)
-function _clear!(opt)
+MOI.is_empty(opt::Optimizer) = isnothing(opt.final)
+function MOI.empty!(opt::Optimizer)
     opt.final = nothing
     empty!(opt.vars)
     empty!(opt.blocks)
@@ -110,53 +107,6 @@ function _clear!(opt)
     opt.count = 0
     opt.time = 0
     return
-end
-function MOI.empty!(opt::Optimizer)
-    _clear!(opt)
-    MOI.empty!(opt.cache)
-    return
-end
-function MOI.copy_to(opt::Optimizer, src::MOI.ModelLike)
-    MOI.empty!(opt)
-    for (F, S) in MOI.get(src, MOI.ListOfConstraintTypesPresent())
-        if !MOI.supports_constraint(opt, F, S)
-            throw(MOI.UnsupportedConstraint{F,S}())
-        end
-    end
-    return MOI.copy_to(opt.cache, src)
-end
-function MOI.get(
-    opt::Optimizer,
-    a::Union{MOI.ConstraintFunction,MOI.ConstraintSet},
-    ci::MOI.ConstraintIndex,
-)
-    return MOI.get(opt.cache, a, ci)
-end
-function MOI.get(
-    opt::Optimizer,
-    a::Union{
-        MOI.ObjectiveSense,
-        MOI.ObjectiveFunctionType,
-        MOI.ObjectiveFunction,
-    },
-)
-    return MOI.get(opt.cache, a)
-end
-
-function MOI.get(
-    opt::Optimizer,
-    attr::Union{
-        MOI.NumberOfVariables,
-        MOI.ListOfVariableIndices,
-        MOI.NumberOfConstraints,
-        MOI.ListOfConstraintIndices,
-        MOI.ListOfConstraintTypesPresent,
-        MOI.ListOfModelAttributesSet,
-        MOI.ListOfConstraintAttributesSet,
-        MOI.ListOfVariableAttributesSet,
-    },
-)
-    return MOI.get(opt.cache, attr)
 end
 
 function _affine(F, x)
@@ -173,9 +123,9 @@ function _weights(b)
            ones(Int, length(b.rows))
 end
 
-function _solve!(opt)
-    vars = MOI.get(opt.cache, MOI.ListOfVariableIndices())
-    blocks, F = _data(opt.cache, vars)
+function _solve!(opt, src)
+    vars = MOI.get(src, MOI.ListOfVariableIndices())
+    blocks, F = _data(src, vars)
     steps = Step[]
     while length(steps) < opt.limit
         found = _search(opt, blocks, F)
@@ -192,10 +142,10 @@ function _solve!(opt)
     m = _model(opt.solver, opt.silent)
     x = JuMP.@variable(m, [1:length(vars)])
     opt.vars = Dict(zip(vars, x))
-    sense = MOI.get(opt.cache, MOI.ObjectiveSense())
+    sense = MOI.get(src, MOI.ObjectiveSense())
     if sense != MOI.FEASIBILITY_SENSE
-        obj_type = MOI.get(opt.cache, MOI.ObjectiveFunctionType())
-        of = MOI.get(opt.cache, MOI.ObjectiveFunction{obj_type}())
+        obj_type = MOI.get(src, MOI.ObjectiveFunctionType())
+        of = MOI.get(src, MOI.ObjectiveFunction{obj_type}())
         f = convert(MOI.ScalarAffineFunction{Float64}, of)
         obj = JuMP.AffExpr(f.constant)
         for t in f.terms
@@ -246,10 +196,17 @@ function _solve!(opt)
     return
 end
 
-function MOI.optimize!(opt::Optimizer)
-    _clear!(opt)
-    opt.time = @elapsed _solve!(opt)
-    return
+# The model is read from `src` instead of being copied: the reduced SDP is
+# rebuilt from scratch at each solve anyway.
+function MOI.optimize!(opt::Optimizer, src::MOI.ModelLike)
+    for (F, S) in MOI.get(src, MOI.ListOfConstraintTypesPresent())
+        if !MOI.supports_constraint(opt, F, S)
+            throw(MOI.UnsupportedConstraint{F,S}())
+        end
+    end
+    MOI.empty!(opt)
+    opt.time = @elapsed _solve!(opt, src)
+    return MOI.Utilities.identity_index_map(src), false
 end
 
 MOI.get(opt::Optimizer, ::ReductionCount) = opt.count
@@ -289,14 +246,6 @@ function MOI.get(opt::Optimizer, a::MOI.VariablePrimal, vi::MOI.VariableIndex)
         throw(MOI.GetAttributeNotAllowed(a, "No primal result"))
     end
     return JuMP.value(opt.vars[vi]; result = a.result_index)
-end
-function MOI.get(
-    opt::Optimizer,
-    a::MOI.ConstraintPrimal,
-    ci::MOI.ConstraintIndex,
-)
-    MOI.check_result_index_bounds(opt, a)
-    return MOI.Utilities.get_fallback(opt, a, ci)
 end
 function MOI.get(opt::Optimizer, a::MOI.ConstraintDual, ci::MOI.ConstraintIndex)
     MOI.check_result_index_bounds(opt, a)
