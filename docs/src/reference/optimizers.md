@@ -20,6 +20,7 @@ PolyJuMP.MultiplierMaxdegree
 SumOfSquares/Lasserre relaxation:
 ```@docs
 SumOfSquares.Optimizer
+SumOfSquares.RelaxationCertificate
 ```
 
 SAGE relaxation:
