@@ -12,8 +12,8 @@ The relaxation is solved with `solver` and the bound can be queried with
 
 Pass a `sparsity` pattern, such as `Sparsity.VariableMonomial()`, to build
 the same sparse certificate as an SOS constraint on the polynomial domain.
-The sparse relaxation returns an objective bound. Its block moment matrices
-do not currently support extraction of primal solutions.
+The sparse relaxation returns an objective bound and can recover primal
+solutions when its moment blocks determine a finite atomic support.
 
 Pass a `certificate` as on an SOS constraint, or a function of its default
 certificate. For example, `certificate = Certificate.IntervalProducts` pairs
@@ -128,10 +128,7 @@ function PolyJuMP.recover_solutions(
     lagrangian,
 ) where {T}
     solutions = PolyJuMP.Solution{T}[]
-    # The moment matrices of a sparse certificate do not support the
-    # extraction of atoms yet
-    if JuMP.termination_status(relaxation) != MOI.OPTIMAL ||
-       !(model.sparsity isa Sparsity.NoPattern)
+    if JuMP.termination_status(relaxation) != MOI.OPTIMAL
         return solutions
     end
     ν = MultivariateMoments.moment_matrix(cref)

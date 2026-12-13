@@ -85,13 +85,32 @@ function test_optimizer_sparsity()
         optimize!(model)
         @test termination_status(model) == MOI.OPTIMAL
         @test objective_bound(model) ≈ 2 atol = 1e-6
-        @test result_count(model) == 0
+        @test result_count(model) == 1
+        @test primal_status(model) == MOI.FEASIBLE_POINT
+        @test value.(u) ≈ [1, 0, 1] atol = 1e-5
         _, reference = _sparse_lower_bound(-x - z, K, pattern)
         certificate = unsafe_backend(model).relaxation[:certificate]
         sizes(c) = sort([length(b.basis) for b in gram_matrix(c).blocks])
         @test sizes(certificate) == sizes(reference)
         @test maximum(sizes(certificate)) < 4
     end
+end
+
+function test_optimizer_block_certificate()
+    model = Model(
+        () -> SumOfSquares.Optimizer(
+            SOLVER;
+            certificate = c -> Sparsity.Ideal(Sparsity.SignSymmetry(), c),
+        ),
+    )
+    @variable(model, x)
+    @objective(model, Min, (x^2 - 1)^2)
+    optimize!(model)
+    cref = unsafe_backend(model).relaxation[:certificate]
+    @test length(moment_matrix(cref).blocks) == 2
+    @test result_count(model) == 2
+    @test sort([value(x; result = i) for i in 1:2]) ≈ [-1, 1] rtol = 1e-3
+    return
 end
 
 function test_optimizer_sign_symmetry_inequality()
