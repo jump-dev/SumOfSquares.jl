@@ -158,4 +158,4 @@ objective_bound(qcqp)
 # The Markov–Lukács theorem gives a degree-preserving
 # representation on a nondegenerate interval. Even degrees use the interval
 # product and odd degrees use the two linear factors with SOS multipliers.
-# See [Parrilo, Theorem 3.72](https://sites.math.washington.edu/~thomas/frg/frgbook/SIAMBookFinalvNov12-2012.pdf#page=102).
+# See [blekherman2012; Theorem 3.72](@cite).
