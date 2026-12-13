@@ -29,6 +29,7 @@ SumOfSquares.Certificate.Symmetry.Ideal
 Preorder certificates:
 ```@docs
 SumOfSquares.Certificate.Putinar
+SumOfSquares.Certificate.IntervalProducts
 SumOfSquares.Certificate.Sparsity.Preorder
 ```
 

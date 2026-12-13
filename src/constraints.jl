@@ -1,5 +1,8 @@
 export certificate_basis,
-    certificate_monomials, gram_matrix, lagrangian_multipliers
+    certificate_monomials,
+    gram_matrix,
+    lagrangian_multipliers,
+    lagrangian_generators
 export NonnegPolyInnerCone, DSOSCone, SDSOSCone, SOSCone
 export PSDMatrixInnerCone, SOSMatrixCone
 export ConvexPolyInnerCone, SOSConvexCone
@@ -117,7 +120,13 @@ function default_ideal_certificate(
     if newton_polytope === nothing
         return Certificate.MaxDegree(cone, gram_basis, zero_basis, maxdegree)
     else
-        return Certificate.Newton(cone, gram_basis, zero_basis, newton_polytope)
+        return Certificate.Newton(
+            cone,
+            gram_basis,
+            zero_basis,
+            newton_polytope,
+            maxdegree,
+        )
     end
 end
 
@@ -333,22 +342,26 @@ function JuMP.moi_set(
         maxdegree,
         newton_polytope,
     ),
-    certificate = default_certificate(
-        domain,
-        sparsity,
-        ideal_certificate,
-        cone,
-        gram_basis,
-        zero_basis,
-        maxdegree,
-        newton_polytope,
-    ),
+    certificate = identity,
 )
-    return SOSPolynomialSet(
-        PolyJuMP.truncated_domain(domain, maxdegree),
-        basis,
-        certificate,
-    )
+    if !(certificate isa Certificate.AbstractCertificate)
+        certificate = certificate(
+            default_certificate(
+                domain,
+                sparsity,
+                ideal_certificate,
+                cone,
+                gram_basis,
+                zero_basis,
+                maxdegree,
+                newton_polytope,
+            ),
+        )
+    end
+    domain = PolyJuMP.truncated_domain(domain, maxdegree)
+    domain, certificate =
+        Certificate.prepare_certificate(domain, certificate, maxdegree)
+    return SOSPolynomialSet(domain, basis, certificate)
 end
 
 function PolyJuMP.bridges(
@@ -604,7 +617,8 @@ end
 """
     sos_decomposition(cref::JuMP.ConstraintRef, K<:AbstractBasicSemialgebraicSet)
 
-Return representation in the quadraic module associated with K.
+Return the SOS decomposition on the constraint's domain `K`, using the actual
+preorder generators and any equalities introduced by its certificate.
 """
 function sos_decomposition(
     cref::JuMP.ConstraintRef,
@@ -613,7 +627,12 @@ function sos_decomposition(
 )
     lm = SOSDecomposition.(lagrangian_multipliers(cref), args...)
     gm = sos_decomposition(cref, args...)
-    return SOSDecompositionWithDomain(gm, lm, K)
+    set = JuMP.constraint_object(cref).set
+    domain = BasicSemialgebraicSet(
+        algebraic_set(set.domain),
+        lagrangian_generators(cref),
+    )
+    return SOSDecompositionWithDomain(gm, lm, domain)
 end
 
 """
@@ -650,6 +669,29 @@ function basis_monomials(basis::SA.AbstractBasis)
     return error(
         "`certificate_monomials` is not supported with `$(typeof(basis))`, use `certificate_basis` instead.",
     )
+end
+
+"""
+    lagrangian_generators(cref::JuMP.ConstraintRef)
+
+Return the polynomial multiplying each Gram matrix in
+[`lagrangian_multipliers`](@ref), in certificate order. A custom preorder
+can use products of the input inequalities.
+"""
+function lagrangian_generators(cref::JuMP.ConstraintRef)
+    c = JuMP.constraint_object(cref)
+    set = c.set
+    if set.certificate isa
+       Union{Certificate.Putinar,Sparsity.Preorder{<:Any,<:Certificate.Putinar}}
+        return copy(inequalities(set.domain))
+    end
+    coefficients = MOI.Utilities.scalarize(JuMP.moi_function(c.func))
+    p = Bridges.Constraint._poly(coefficients, set.basis)
+    domain = Certificate.preprocessed_domain(set.certificate, set.domain, p)
+    return [
+        Certificate.generator(set.certificate, i, domain) for
+        i in Certificate.preorder_indices(set.certificate, domain)
+    ]
 end
 
 """

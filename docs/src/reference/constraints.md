@@ -16,6 +16,7 @@ certificate_basis
 certificate_monomials
 SumOfSquares.LagrangianMultipliers
 lagrangian_multipliers
+lagrangian_generators
 SOSDecomposition
 SOSDecompositionWithDomain
 SumOfSquares.SOSDecompositionAttribute
