@@ -135,9 +135,6 @@ function PolyJuMP.recover_solutions(
         return solutions
     end
     ν = MultivariateMoments.moment_matrix(cref)
-    if ν isa MultivariateMoments.BlockDiagonalMomentMatrix
-        return solutions
-    end
     measure = MultivariateMoments.atomic_measure(ν, sqrt(Base.rtoldefault(T)))
     if isnothing(measure)
         return solutions
