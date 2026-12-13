@@ -69,4 +69,21 @@ certificate = Schmüdgen(ideal_certificate, SOSCone(), basis, maxdegree(p))
 optimize!(model)
 solution_summary(model)
 
+function schmudgen(default)
+    ic = SOSC.ideal_certificate(default)
+    return Schmüdgen(ic, SOSCone(), MB.implicit_basis(ic), default.maxdegree)
+end
+pop = Model(() -> SOS.Optimizer(solver; certificate = schmudgen))
+@variable(pop, v[1:2] >= 0)
+@constraint(pop, v[1]^2 + v[2]^2 >= 2)
+@objective(pop, Min, p([x, y] => v))
+optimize!(pop)
+objective_bound(pop)
+
+qcqp = Model(() -> SOS.Optimizer(Clarabel.Optimizer; certificate = SOSC.IntervalProducts))
+@variable(qcqp, -1 <= u <= 1)
+@objective(qcqp, Max, u^2)
+optimize!(qcqp)
+objective_bound(qcqp)
+
 # This file was generated using Literate.jl, https://github.com/fredrikekre/Literate.jl
