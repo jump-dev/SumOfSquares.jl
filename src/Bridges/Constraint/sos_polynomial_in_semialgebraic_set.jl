@@ -271,7 +271,7 @@ function _gram(
     T::Type,
     MCT,
 )
-    return SOS.build_gram_matrix(convert(Vector{T}, f(Q)), gram_basis, MCT, T)
+    return SOS.build_gram_matrix(f(Q), gram_basis, MCT, T)
 end
 
 function _gram(
@@ -282,19 +282,23 @@ function _gram(
     MCT,
 )
     return SOS.build_gram_matrix(gram_bases, MCT, T) do i
-        return convert(Vector{T}, f(Qs[i]))
+        return f(Qs[i])
     end
 end
 function MOI.get(
     model::MOI.ModelLike,
     attr::SOS.LagrangianMultipliers,
-    bridge::SOSPolynomialInSemialgebraicSetBridge{T,F,CT,B,UMCT,UMST,MCT,M},
-) where {T,F,CT,B,UMCT,UMST,MCT,M}
+    bridge::SOSPolynomialInSemialgebraicSetBridge{T,F,DT,CT,B,UMCT,UMST,MCT},
+) where {T,F,DT,CT,B,UMCT,UMST,MCT}
     @assert eachindex(bridge.lagrangian_variables) ==
             eachindex(bridge.lagrangian_bases)
+    # Preserve the Gram matrix element type even when there are no multipliers.
+    function primal(Q)::Vector{T}
+        return MOI.get(model, MOI.VariablePrimal(attr.result_index), Q)
+    end
     return map(
         i -> _gram(
-            Q -> MOI.get(model, MOI.VariablePrimal(attr.result_index), Q),
+            primal,
             bridge.lagrangian_variables[i],
             bridge.lagrangian_bases[i],
             T,

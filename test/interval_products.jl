@@ -63,7 +63,12 @@ end
 @testset "Singleton intervals enter the equality ideal" begin
     @polyvar x y
     solver = optimizer_with_attributes(Clarabel.Optimizer, "verbose" => false)
-    for K in ((@set x >= 2 && x <= 2), (@set x >= 2 && x <= 2 && y^2 == 1))
+    for K in ((@set x >= 2 && x <= 2), (@set x >= 2 && x <= 2 && y^2 == 1)),
+        (sparsity, gram_type) in (
+            (Sparsity.NoPattern(), GramMatrix{Float64}),
+            (Sparsity.VariableMonomial(), BlockDiagonalGramMatrix{Float64}),
+        )
+
         model = SOSModel(solver)
         @variable(model, a)
         c = @constraint(
@@ -71,12 +76,15 @@ end
             x - a in SOSCone(),
             domain = K,
             maxdegree = 2,
+            sparsity = sparsity,
             certificate = Certificate.IntervalProducts
         )
         @objective(model, Max, a)
         optimize!(model)
         @test objective_value(model) ≈ 2 atol = 1e-6
-        @test isempty(lagrangian_multipliers(c))
+        multipliers = lagrangian_multipliers(c)
+        @test multipliers isa Vector{<:gram_type}
+        @test isempty(multipliers)
         @test length(equalities(constraint_object(c).set.domain)) ==
               length(equalities(K)) + 1
     end
