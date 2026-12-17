@@ -1,5 +1,5 @@
 """
-    struct Sparsity.Variable <: Sparsity.Pattern end
+    Sparsity.Variable(; filter_zero_diagonals = false)
 
 Variable or correlative sparsity as developed in [WSMM06].
 For a scalar localizing constraint, the variables of each monomial must
@@ -7,12 +7,20 @@ belong to a common clique. Different monomials can belong to different
 cliques. This applies to inequalities and to equalities in a truncated
 ideal at the top relaxation degree [WML, Section 3.1].
 
+Set `filter_zero_diagonals = true` to prune residual monomial Gram blocks
+after coefficient matching in a quotient basis. For real PSD blocks of unit
+weight, a zero coefficient equation with a single Gram diagonal forces that
+row and column to vanish. The reported Gram and moment blocks use the
+reduced bases.
+
 [WML] Jie Wang, Victor Magron, and Jean-Bernard Lasserre.
 [Certifying global optimality of AC-OPF solutions via sparse polynomial optimization](https://arxiv.org/abs/2109.10005).
 
 [WSMM06] Waki, Hayato, Sunyoung Kim, Masakazu Kojima, and Masakazu Muramatsu. "Sums of squares and semidefinite program relaxations for polynomial optimization problems with structured sparsity." SIAM Journal on Optimization 17, no. 1 (2006): 218-242.
 """
-struct Variable <: Pattern end
+Base.@kwdef struct Variable <: Pattern
+    filter_zero_diagonals::Bool = false
+end
 
 const CEG = ChordalExtensionGraph
 

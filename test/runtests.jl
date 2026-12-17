@@ -27,6 +27,7 @@ else
 end
 
 include("certificate.jl")
+include("quotient_gram_filter.jl")
 
 include("gram_matrix.jl")
 

@@ -105,6 +105,7 @@ end
 
 struct FixedGramBlocks{B} <: Pattern
     bases::Vector{B}
+    filter_zero_diagonals::Bool
 end
 sparsity(poly, sp::FixedGramBlocks, certificate, domain = nothing) = sp.bases
 
@@ -113,7 +114,10 @@ function SumOfSquares.Certificate.ideal_certificate(
     domain::Domain,
 )
     return Ideal(
-        FixedGramBlocks(domain.ideal_bases),
+        FixedGramBlocks(
+            domain.ideal_bases,
+            certificate.sparsity.filter_zero_diagonals,
+        ),
         SumOfSquares.Certificate.ideal_certificate(certificate.certificate),
     )
 end
