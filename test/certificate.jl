@@ -101,7 +101,7 @@ end
     end
     @testset "Non-commutative" begin
         @test SOS.Certificate.monomials_half_newton_polytope(
-            [a^4, a^3 * b, a * b * a^2, a * b * a * b],
+            [a^4, a^3 * b, b * a^3, b * a^2 * b],
             uni,
         ) == [a * b, a^2]
         @test SOS.Certificate.monomials_half_newton_polytope(

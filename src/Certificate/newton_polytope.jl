@@ -48,7 +48,7 @@ function _is_hermitian_square(mono)
         return false
     end
     n = div(d, 2)
-    return _chip(mono, n) == _chip(mono, -n)
+    return adjoint(_chip(mono, n)) == _chip(mono, -n)
 end
 
 # TODO add to MP
@@ -971,16 +971,19 @@ function _post_filter(
     # Finish consuming each product before reusing the multiplication caches.
     pending = Tuple{Int,Int}[]
     symmetric =
-        style isa SA.OrderedTermProduct && MP.is_commutative(MP.variables(poly))
+        style isa SA.OrderedTermProduct &&
+        MP.is_commutative(MP.variables(poly)) &&
+        all(isreal, MP.variables(poly))
     # An off-diagonal entry has unknown sign in both orientations.
     off_diagonal = SignChange(missing, symmetric ? -2 : -1)
-    function decrease(change, a, b, generator)
+    # `a_star` is the adjoint of the element of the row of the Gram matrix
+    function decrease(change, a_star, b, generator)
         product = _weighted_gram_product(
             style,
             cache,
             cache2,
             change,
-            a,
+            a_star,
             b,
             generator,
         )
@@ -1003,12 +1006,13 @@ function _post_filter(
             end
             keep[i][j] = false
             a = multipliers_gram_monos[i][j]
-            decrease(SignChange(-1, -1), a, a, generators[i])
+            a_star = SA.star(a)
+            decrease(SignChange(-1, -1), a_star, a, generators[i])
             for (k, b) in enumerate(multipliers_gram_monos[i])
                 if keep[i][k]
-                    decrease(off_diagonal, a, b, generators[i])
+                    decrease(off_diagonal, a_star, b, generators[i])
                     if !symmetric
-                        decrease(off_diagonal, b, a, generators[i])
+                        decrease(off_diagonal, SA.star(b), a, generators[i])
                     end
                 end
             end
@@ -1022,7 +1026,7 @@ function _post_filter(
                 cache,
                 cache2,
                 SignChange(1, 1),
-                mono,
+                SA.star(mono),
                 mono,
                 generators[i],
             )
