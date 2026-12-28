@@ -1,6 +1,7 @@
 using DynamicPolynomials
 @ncpolyvar x y
-p = (x * y + x^2)^2
+q = x * y + x^2
+p = q' * q
 
 using SumOfSquares
 import CSDP

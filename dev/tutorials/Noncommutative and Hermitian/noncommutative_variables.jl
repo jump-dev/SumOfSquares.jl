@@ -11,13 +11,15 @@
 # ## Example 2.11
 #
 # We consider the Example 2.11 of [BKP16] in which the polynomial with noncommutative variables
-# $(x * y + x^2)^2 = x^4 + x^3y + xyx^2 + xyxy$ is tested to be sum-of-squares.
+# $(xy + x^2)^*(xy + x^2) = x^4 + x^3y + yx^3 + yx^2y$ is tested to be sum-of-squares.
+# The adjoint reverses the order of the variables: $(xy)^* = yx$.
 
 using Test #src
 import StarAlgebras as SA #src
 using DynamicPolynomials
 @ncpolyvar x y
-p = (x * y + x^2)^2
+q = x * y + x^2
+p = q' * q
 
 # We first need to pick an SDP solver, see [here](https://jump.dev/JuMP.jl/stable/installation/#Supported-solvers) for a list of the available choices.
 
