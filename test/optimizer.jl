@@ -634,6 +634,19 @@ function test_matrix_inequality_empty()
     @test !MOI.is_valid(optimizer, ci)
 end
 
+function test_copositive_inner_gram_matrix()
+    @polyvar x y
+    model = SOSModel(SOLVER)
+    c = @constraint(model, x^2 + 4x * y + y^2 in CopositiveInner(SOSCone()))
+    optimize!(model)
+    @test termination_status(model) == MOI.OPTIMAL
+    @test value_matrix(gram_matrix(c)) ≈ [
+        1 2
+        2 1
+    ] atol = 1e-6
+    return
+end
+
 function runtests()
     for name in names(@__MODULE__; all = true)
         if startswith("$name", "test_")

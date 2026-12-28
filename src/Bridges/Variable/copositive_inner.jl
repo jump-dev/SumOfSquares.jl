@@ -116,7 +116,7 @@ function MOI.get(
         value += MOI.get(
             model,
             attr,
-            bridge.nonneg_variables[offdiag_vector_index(i, j)],
+            bridge.nonneg_variables[offdiag_vector_index(row, col)],
         )
     end
     return value
