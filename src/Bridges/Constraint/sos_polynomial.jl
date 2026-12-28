@@ -101,6 +101,14 @@ function MOI.Bridges.Constraint.bridge_constraint(
         flat_weights,
     )
     new_coeffs = SA.coeffs(poly, new_basis)
+    flat_gram_bases = SOS.Sparsity._filter_gram_bases(
+        set.certificate,
+        M,
+        new_basis,
+        new_coeffs,
+        flat_gram_bases,
+        flat_weights,
+    )
     constraint = MOI.add_constraint(
         model,
         MOI.Utilities.vectorize(new_coeffs),

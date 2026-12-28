@@ -1,5 +1,5 @@
 """
-    Sparsity.VariableMonomial(term = Sparsity.Monomial(ChordalCompletion(), 1, true))
+    Sparsity.VariableMonomial(term = Sparsity.Monomial(ChordalCompletion(), 1, true); filter_zero_diagonals = false)
 
 Combined correlative and term sparsity (CS-TSSOS). Compute a minimum-fill
 chordal extension of the variable graph, then apply `term` to the Gram and
@@ -10,14 +10,23 @@ Equality localizers contribute to the support. Coefficient matching uses
 the same ideal as the other sparsity patterns, so a truncated domain retains
 all equality multiples allowed by its truncation degree.
 
+The optional `filter_zero_diagonals` applies the same quotient-basis check as
+[`Sparsity.Variable`](@ref).
+
 See Wang, Magron and Lasserre, [Certifying global optimality of AC-OPF
 solutions via sparse polynomial optimization](https://arxiv.org/abs/2109.10005),
 Sections 3.1 and 3.2.
 """
 struct VariableMonomial{T<:Monomial} <: Pattern
     term::T
+    filter_zero_diagonals::Bool
 end
-VariableMonomial() = VariableMonomial(Monomial(ChordalCompletion(), 1, true))
+function VariableMonomial(
+    term::Monomial = Monomial(ChordalCompletion(), 1, true);
+    filter_zero_diagonals::Bool = false,
+)
+    return VariableMonomial(term, filter_zero_diagonals)
+end
 
 # Within each degree, start with the earliest variables. Vertex ordering
 # breaks ties during minimum fill, even at relaxation order one.
