@@ -41,7 +41,7 @@ function _combine_with_gram(
             MA.operate!(
                 SA.UnsafeAdd(),
                 p,
-                SA.QuadraticForm(
+                SA.QuadraticForm{SA.star}(
                     GramMatrix{_NonZero}((_, _) -> _NonZero(), gram),
                 ),
             )

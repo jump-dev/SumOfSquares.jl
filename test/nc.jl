@@ -24,9 +24,10 @@ function test_GramMatrix_with_NC_variables()
     @test length(monomials(p)) == 3
 end
 
-function test_SOS_with_NC() # (xy + x^2)^2 [BKP16 Example 2.11]
+function test_SOS_with_NC() # (xy + x^2)' * (xy + x^2) [BKP16 Example 2.11]
     @ncpolyvar x y
-    p = (x * y + x^2)^2
+    q = x * y + x^2
+    p = q' * q
     model = Model(nc_optimizer)
     cref = @constraint(model, p in SOSCone())
     optimize!(model)
@@ -68,7 +69,7 @@ end
 function test_Commutator_squared_is_SOS()
     @ncpolyvar x y
     comm = x * y - y * x
-    p = comm^2  # = xyxy + yxyx - xy^2x - yx^2y
+    p = comm' * comm  # = yx^2y + xy^2x - yxyx - xyxy
     model = Model(nc_optimizer)
     cref = @constraint(model, p in SOSCone())
     optimize!(model)
@@ -78,7 +79,8 @@ end
 
 function test_Higher_degree_commutator_squared()
     @ncpolyvar x y
-    p = (x^2 * y - y * x^2)^2
+    comm = x^2 * y - y * x^2
+    p = comm' * comm
     model = Model(nc_optimizer)
     cref = @constraint(model, p in SOSCone())
     optimize!(model)
@@ -112,11 +114,11 @@ end
 
 function test_quartic_optimization()
     @ncpolyvar x y
-    # max t s.t. x^4 + y^4 + xyxy + yxyx - t(x^4 + x^2y^2 + y^2x^2 + y^4) SOS
+    # max t s.t. x^4 + y^4 + xy^2x + yx^2y - t(x^4 + x^2y^2 + y^2x^2 + y^4) SOS
     # This tests optimization with NC degree-4 polynomials
     model = Model(nc_optimizer)
     @variable(model, t)
-    p = x^4 + y^4 + x * y * x * y + y * x * y * x
+    p = x^4 + y^4 + x * y^2 * x + y * x^2 * y
     q = x^4 + x^2 * y^2 + y^2 * x^2 + y^4
     @constraint(model, p - t * q in SOSCone())
     @objective(model, Max, t)
@@ -155,7 +157,7 @@ function test_NC_Newton_polytope()
     uni = Certificate.NewtonDegreeBounds(tuple())
     # Test from certificate.jl
     @test SumOfSquares.Certificate.monomials_half_newton_polytope(
-        [a^4, a^3 * b, a * b * a^2, a * b * a * b],
+        [a^4, a^3 * b, b * a^3, b * a^2 * b],
         uni,
     ) == [a * b, a^2]
     # With NewtonFilter
