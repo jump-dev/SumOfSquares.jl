@@ -63,7 +63,10 @@ end
 
 # Pajarito combines a mixed-integer linear solver with a continuous conic
 # solver. Here we use HiGHS for the integer decisions and Clarabel for the
-# semidefinite and second-order cone subproblems.
+# semidefinite and second-order cone subproblems. Pajarito turns the dual
+# solutions of Clarabel into linear cuts for HiGHS, so we ask for more accuracy
+# than the default `1e-8`. Otherwise, some of the cuts are only numerical noise
+# with tiny coefficients, which makes the linear problems difficult for HiGHS.
 
 import Pajarito, HiGHS, Clarabel
 solver = optimizer_with_attributes(
@@ -73,8 +76,13 @@ solver = optimizer_with_attributes(
         MOI.Silent() => true,
         "mip_rel_gap" => 1e-6,
     ),
-    "conic_solver" =>
-        optimizer_with_attributes(Clarabel.Optimizer, MOI.Silent() => true),
+    "conic_solver" => optimizer_with_attributes(
+        Clarabel.Optimizer,
+        MOI.Silent() => true,
+        "tol_gap_abs" => 1e-9,
+        "tol_gap_rel" => 1e-9,
+        "tol_feas" => 1e-9,
+    ),
     "time_limit" => 120.0,
     "tol_rel_gap" => 1e-4,
 )
@@ -93,34 +101,30 @@ interval = @set t * (1 - t) ≥ 0
 @variable(model, p[1:2, 1:N], Poly(monomials([t], 0:trajectory_degree)))
 @variable(model, H[1:N, 1:length(boxes)], Bin)
 
-# Exactly one chamber is selected on each interval. The following big-M
-# constraints reduce to the selected chamber's bounds when `H[j, k] = 1`.
-# Otherwise they reduce to the workspace bounds, so the constants come
-# directly from the geometry. The degree-six SOS certificates are sufficient
-# for these quintic univariate bounds on the interval.
+# Exactly one chamber is selected on each interval so `dot(lower, H[j, :])` and
+# `dot(upper, H[j, :])` are the bounds of the selected chamber. There is hence no
+# need for big-M constraints nor for one constraint per chamber: this would give
+# five times more SOS constraints and those of the chambers that are not selected
+# would be redundant. The degree-six SOS certificates are sufficient for these
+# quintic univariate bounds on the interval.
 
 for j in 1:N
     @constraint(model, sum(H[j, :]) == 1)
-    for (k, box) in enumerate(safe_boxes)
-        lower = (box.xl, box.yl)
-        upper = (box.xu, box.yu)
-        workspace_upper = (12, 8)
-        for axis in 1:2
-            @constraint(
-                model,
-                p[axis, j] ≥ lower[axis] * H[j, k],
-                domain = interval,
-                maxdegree = trajectory_degree + 1
-            )
-            @constraint(
-                model,
-                p[axis, j] ≤
-                workspace_upper[axis] +
-                (upper[axis] - workspace_upper[axis]) * H[j, k],
-                domain = interval,
-                maxdegree = trajectory_degree + 1
-            )
-        end
+    for (axis, l, u) in ((1, :xl, :xu), (2, :yl, :yu))
+        lower = getfield.(safe_boxes, l)
+        upper = getfield.(safe_boxes, u)
+        @constraint(
+            model,
+            p[axis, j] ≥ dot(lower, H[j, :]),
+            domain = interval,
+            maxdegree = trajectory_degree + 1
+        )
+        @constraint(
+            model,
+            p[axis, j] ≤ dot(upper, H[j, :]),
+            domain = interval,
+            maxdegree = trajectory_degree + 1
+        )
     end
 end
 
